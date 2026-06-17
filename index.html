@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>데이터 기반 HR: 수리 최적화 모델 (반응형)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
+    <!-- Chart.js 추가 (데이터 시각화 강화) -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        // MathJax 설정 (수식 렌더링)
+        window.MathJax = {
+            tex: {
+                inlineMath: [['$', '$'], ['\\(', '\\)']],
+                displayMath: [['$$', '$$'], ['\\[', '\\]']],
+                processEscapes: true
+            },
+            options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'canvas'] }
+        };
+    </script>
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
+    <style>
+        body {
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+            background-color: #f8fafc;
+        }
+        /* 데스크톱 환경에서는 전체 화면 높이에 딱 맞춰 넘침을 방지 */
+        @media (min-width: 768px) {
+            body { overflow: hidden; }
+        }
+        .slide-container { perspective: 1500px; }
+        .slide {
+            transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+            transform-style: preserve-3d;
+            opacity: 0;
+            pointer-events: none;
+            position: absolute;
+            inset: 0;
+            overflow-y: auto; /* 모바일 대응: 콘텐츠가 슬라이드 크기보다 클 때 개별 스크롤 제공 */
+        }
+        .slide.active {
+            opacity: 1;
+            pointer-events: auto;
+            transform: translateX(0) scale(1);
+            z-index: 10;
+        }
+        .slide.prev { transform: translateX(-50%) scale(0.9); opacity: 0; z-index: 5; }
+        .slide.next { transform: translateX(50%) scale(0.9); opacity: 0; z-index: 5; }
+        
+        .MathJax { font-size: 1em !important; max-width: 100% !important; overflow-x: auto !important; overflow-y: hidden !important; }
+
+        /* 커스텀 슬라이더 스타일 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+            margin: 10px 0;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px; width: 20px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.15); }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 8px;
+            cursor: pointer;
+            background: #475569;
+            border-radius: 4px;
+        }
+        input[type=range]:focus { outline: none; }
+        
+        .custom-scrollbar::-webkit-scrollbar { height: 6px; width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+    </style>
+</head>
+<body class="text-slate-800 flex flex-col min-h-screen md:h-screen select-none">
+
+    <header class="bg-white border-b border-slate-200 px-4 md:px-6 py-4 flex justify-between items-center z-50 shrink-0 shadow-sm relative">
+        <div class="flex items-center space-x-3 md:space-x-4">
+            <span class="bg-blue-600 text-white px-3 py-1 md:px-4 md:py-1.5 rounded-lg text-xs md:text-sm font-bold tracking-wide shadow-sm flex items-center">
+                <i class="fa-solid fa-chart-line mr-1.5 md:mr-2"></i>Insight Bridge
+            </span>
+            <h1 class="text-slate-800 font-extrabold text-base md:text-xl tracking-tight">데이터 기반 HR</h1>
+        </div>
+        <div class="flex items-center space-x-2 md:space-x-3">
+            <div class="bg-slate-100 text-slate-600 font-bold px-3 py-1 md:px-4 md:py-1.5 rounded-full text-xs md:text-sm border border-slate-200">
+                <span id="current-slide-index" class="text-blue-700 font-black text-sm md:text-lg">1</span> / <span id="total-slides-count">9</span>
+            </div>
+            <button id="btn-fullscreen" class="w-8 h-8 md:w-10 md:h-10 rounded-full hover:bg-slate-100 text-slate-500 transition-colors flex items-center justify-center">
+                <i class="fa-solid fa-expand"></i>
+            </button>
+        </div>
+        <div class="absolute bottom-0 left-0 h-1 bg-blue-600 transition-all duration-300" id="progress-bar" style="width: 0%;"></div>
+    </header>
+
+    <main class="flex-1 relative overflow-hidden bg-slate-200/50 p-2 sm:p-4 md:p-8 flex items-center justify-center">
+        <!-- 모바일에서는 가로세로 고정을 풀고 유연하게 설정, PC에서는 16:9 비율 유지 -->
+        <div class="w-full h-[calc(100vh-140px)] md:h-full max-w-[1600px] max-h-[900px] md:aspect-[16/9] slide-container relative overflow-hidden m-auto shadow-2xl rounded-xl md:rounded-2xl bg-white border border-slate-200">
+            
+            <!-- 슬라이드 1: 커버 -->
+            <section class="slide active p-6 sm:p-12 md:p-16 flex flex-col justify-center items-center text-center bg-gradient-to-br from-white to-slate-50">
+                <div class="space-y-6 md:space-y-8 max-w-4xl">
+                    <h2 class="text-4xl sm:text-5xl md:text-7xl font-black text-slate-900 leading-tight tracking-tighter">
+                        <span class="bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">데이터 기반 HR</span>
+                    </h2>
+                    <div class="w-16 sm:w-24 h-1.5 bg-blue-600 mx-auto rounded-full mt-4 md:mt-8"></div>
+                    <p class="text-base sm:text-xl text-slate-500 font-medium mt-4 md:mt-8">Insight Bridge - 데이터 기반 HR조</p>
+                </div>
+            </section>
+
+            <!-- 슬라이드 2: 데이터 분석의 본질 -->
+            <section class="slide p-6 sm:p-10 md:p-12 flex flex-col">
+                <header class="mb-4 sm:mb-8 border-b border-slate-200 pb-3 sm:pb-4">
+                    <span class="text-blue-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Chapter 1</span>
+                    <h2 class="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 mt-1 flex items-center"><i class="fa-solid fa-lightbulb text-yellow-500 mr-3 sm:mr-4"></i>임팩트 있는 데이터 분석의 본질</h2>
+                </header>
+                <div class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-6 sm:grid-cols-1 sm:gap-8 items-center">
+                    <div class="space-y-4 sm:space-y-6">
+                        <div class="bg-slate-50 p-5 sm:p-8 rounded-2xl border-l-4 border-blue-500 relative shadow-sm">
+                            <i class="fa-solid fa-quote-left absolute top-4 left-4 sm:top-6 sm:left-6 text-slate-200 text-3xl sm:text-4xl"></i>
+                            <p class="text-base sm:text-lg md:text-xl text-slate-700 font-medium leading-relaxed relative z-10 pl-6 sm:pl-10">
+                                "단순히 자료를 축적하는 '수집과 가공' 단계로는 경영진을 설득할 수 없습니다. 
+                                <strong class="text-blue-700">'그래서 어쩌라는 것인가(So What?)'</strong>에 답하는 명확한 시사점과, 
+                                리스크 방어 및 비용 효율 제고라는 <strong class="text-blue-700">'완결된 결과(Outcome)'</strong>가 숫자로 제시되어야 합니다."
+                            </p>
+                        </div>
+                        <div class="bg-slate-50 p-5 sm:p-8 rounded-2xl border-l-4 border-indigo-500 relative shadow-sm">
+                            <p class="text-base sm:text-lg md:text-xl text-slate-700 font-medium leading-relaxed pl-2 sm:pl-4">
+                                "진정한 데이터 분석은 <strong>'원가 상승 환경에서 밸류를 어떻게 높일 것인가?'</strong>, <strong>'자산 가치를 어떻게 보호할 것인가?'</strong>와 같은 핵심 경영 질문에 답을 줄 수 있어야 합니다."
+                            </p>
+                        </div>
+                    </div>
+                    <div class="bg-blue-600 text-white p-6 sm:p-10 rounded-2xl sm:rounded-3xl shadow-xl flex flex-col justify-center h-full">
+                        <div class="bg-white/20 w-12 h-12 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl flex items-center justify-center text-2xl sm:text-3xl mb-4 sm:mb-6"><i class="fa-solid fa-arrows-rotate"></i></div>
+                        <h3 class="text-xl sm:text-2xl md:text-3xl font-black mb-3 sm:mb-4">인사 리포팅의<br class="hidden sm:inline">패러다임 전환</h3>
+                        <p class="text-blue-50 text-sm sm:text-base md:text-xl leading-relaxed">
+                            단순히 임직원의 근태 현황을 보기 좋게 정리하는 관행적 리포팅에서 벗어나, 인사 부문도 비즈니스의 생존과 재무적 효율에 직접 기여하는 완결된 결과를 지향해야 합니다.
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 슬라이드 3: 현실적 제약 -->
+            <section class="slide p-6 sm:p-10 md:p-12 flex flex-col">
+                <header class="mb-4 sm:mb-8 border-b border-slate-200 pb-3 sm:pb-4">
+                    <span class="text-blue-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Chapter 2</span>
+                    <h2 class="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 mt-1 flex items-center"><i class="fa-solid fa-building text-slate-400 mr-3 sm:mr-4"></i>기업들의 현실적 제약과 프로젝트 관점</h2>
+                </header>
+                <div class="flex-1 flex flex-col justify-between space-y-4 sm:space-y-6">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 md:gap-6">
+                        <div class="bg-white border border-slate-200 p-4 sm:p-6 rounded-2xl shadow-sm hover:shadow-md transition-shadow">
+                            <div class="flex items-center space-x-3 mb-3 sm:mb-4">
+                                <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center font-bold text-sm sm:text-base">A</div>
+                                <h3 class="font-bold text-base sm:text-lg text-slate-800">소규모 기업</h3>
+                            </div>
+                            <p class="text-slate-600 text-xs sm:text-sm md:text-base leading-relaxed">규모가 작고 비용 제약이 분명하여 자체적인 데이터 분석 제도 도입과 인프라 확보에 어려움.</p>
+                        </div>
+                        <div class="bg-white border border-slate-200 p-4 sm:p-6 rounded-2xl shadow-sm hover:shadow-md transition-shadow">
+                            <div class="flex items-center space-x-3 mb-3 sm:mb-4">
+                                <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center font-bold text-sm sm:text-base">B</div>
+                                <h3 class="font-bold text-base sm:text-lg text-slate-800">외국계 지사</h3>
+                            </div>
+                            <p class="text-slate-600 text-xs sm:text-sm md:text-base leading-relaxed">본사 지표에 따른 수동적 예산 결정 구조. 데이터 최신성 부족으로 수집 단계부터 제약.</p>
+                        </div>
+                        <div class="bg-white border border-slate-200 p-4 sm:p-6 rounded-2xl shadow-sm hover:shadow-md transition-shadow sm:col-span-2 md:col-span-1">
+                            <div class="flex items-center space-x-3 mb-3 sm:mb-4">
+                                <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold text-sm sm:text-base">C</div>
+                                <h3 class="font-bold text-base sm:text-lg text-slate-800">대기업</h3>
+                            </div>
+                            <p class="text-slate-600 text-xs sm:text-sm md:text-base leading-relaxed">데이터 전처리는 수행하나, 실질적 비즈니스 의사결정으로 연결되어 경영진을 설득할 결과 도출에 어려움.</p>
+                        </div>
+                    </div>
+                    
+                    <div class="bg-slate-100 p-4 sm:p-6 rounded-2xl border border-slate-200 flex items-start space-x-3 sm:space-x-4">
+                        <i class="fa-solid fa-triangle-exclamation text-xl sm:text-2xl text-slate-400 mt-1"></i>
+                        <div>
+                            <h4 class="font-black text-slate-800 text-sm sm:text-base md:text-lg mb-1">본질적 한계 (공통)</h4>
+                            <p class="text-slate-600 text-xs sm:text-sm md:text-lg leading-relaxed">데이터 양적 부족 및 인프라 부재로 현업은 <strong>'단순 수집·가공'</strong>에 머물러 있어, 경영진이 요구하는 '완결된 결과' 제시 불가.</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-blue-50 border border-blue-200 p-4 sm:p-6 rounded-2xl flex items-center space-x-3 sm:space-x-4">
+                        <i class="fa-solid fa-link text-2xl sm:text-3xl text-blue-600"></i>
+                        <div>
+                            <h4 class="font-black text-blue-800 text-sm sm:text-base md:text-lg mb-1">프로젝트의 연결</h4>
+                            <p class="text-blue-900 text-xs sm:text-sm md:text-lg leading-relaxed">이러한 제약 속에서도 '임팩트 있는 분석' 관점을 유지, 회사 제도 개편 과제인 <strong class="bg-white px-1.5 py-0.5 rounded shadow-sm">"고정OT 평일 연장/휴일근무 분할 비율 설계"</strong>를 수행함.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 슬라이드 4: 문제 정의 -->
+            <section class="slide p-6 sm:p-10 md:p-12 flex flex-col">
+                <header class="mb-4 sm:mb-8 border-b border-slate-200 pb-3 sm:pb-4">
+                    <span class="text-red-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Problem</span>
+                    <h2 class="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 mt-1 flex items-center"><i class="fa-solid fa-scale-unbalanced text-red-500 mr-3 sm:mr-4"></i>정부 지침 강화와 고정OT 제도의 딜레마</h2>
+                </header>
+                <div class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
+                    <div class="space-y-4 sm:space-y-6">
+                        <div class="border border-red-200 bg-red-50 p-4 sm:p-6 rounded-2xl">
+                            <h3 class="font-black text-red-700 text-base sm:text-lg md:text-xl mb-2 sm:mb-3 flex items-center"><i class="fa-solid fa-gavel mr-2"></i>법적 규제 강화 (지침 개정)</h3>
+                            <p class="text-red-900 text-xs sm:text-sm md:text-base leading-relaxed">고용노동부는 포괄임금제 오남용 근절을 위해 고정연장근로수당의 <strong>'평일 연장'과 '휴일근무' 항목 개별 명시</strong>를 요구. 미준수 시 노무 분쟁 리스크 존재.</p>
+                        </div>
+                        <div class="border border-slate-200 bg-slate-50 p-4 sm:p-6 rounded-2xl">
+                            <h3 class="font-black text-slate-800 text-base sm:text-lg md:text-xl mb-2 sm:mb-3 flex items-center"><i class="fa-solid fa-database mr-2"></i>데이터의 구조적 비대칭성</h3>
+                            <ul class="space-y-2 sm:space-y-3 text-xs sm:text-sm md:text-base text-slate-700">
+                                <li class="flex items-start"><i class="fa-solid fa-xmark text-red-500 mt-1 mr-2 w-4"></i> <span><strong>평일 데이터:</strong> 시스템 입력 누락이 잦아 통계적 신뢰도 낮음.</span></li>
+                                <li class="flex items-start"><i class="fa-solid fa-check text-green-500 mt-1 mr-2 w-4"></i> <span><strong>휴일 데이터:</strong> 수당/대체휴가 원장과 1:1 직접 연동된 100% Fact-Base 보유.</span></li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div class="border border-slate-200 bg-white p-5 sm:p-8 rounded-2xl shadow-lg flex flex-col justify-center">
+                        <h3 class="font-black text-slate-800 text-lg sm:text-xl md:text-2xl mb-4 sm:mb-6 text-center">전사 단일 비율 설계의 딜레마 <br><span class="text-xs sm:text-sm md:text-lg text-slate-500 font-normal">(비대칭적 손실 구조)</span></h3>
+                        <div class="space-y-3 sm:space-y-4">
+                            <div class="bg-blue-50 border-l-4 border-blue-500 p-3 sm:p-4 rounded-r-xl">
+                                <h4 class="font-bold text-blue-800 text-xs sm:text-sm md:text-base flex justify-between"><span>비효율적 지출 (Waste)</span> <i class="fa-solid fa-arrow-trend-up"></i></h4>
+                                <p class="text-[11px] sm:text-xs md:text-sm text-slate-600 mt-1">휴일 방어벽($x_2$) 과다 설정 시: 출근 적은 다수에게 불필요한 예산 낭비 발생</p>
+                            </div>
+                            <div class="bg-orange-50 border-l-4 border-orange-500 p-3 sm:p-4 rounded-r-xl">
+                                <h4 class="font-bold text-orange-800 text-xs sm:text-sm md:text-base flex justify-between"><span>추가 지출 리스크 (Penalty)</span> <i class="fa-solid fa-arrow-trend-down"></i></h4>
+                                <p class="text-[11px] sm:text-xs md:text-sm text-slate-600 mt-1">휴일 방어벽($x_2$) 과소 설정 시: 실제 주말 격무자의 우발적 초과수당 발생</p>
+                            </div>
+                        </div>
+                        <div class="mt-4 sm:mt-6 text-center text-slate-700 text-xs sm:text-sm md:text-base font-bold bg-slate-100 py-2 sm:py-3 rounded-lg">
+                            "단순 평균치 의존 시 비용 효율 저하 불가피"
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 슬라이드 5: 해결책 도입 (개선됨) -->
+            <section class="slide p-6 sm:p-10 md:p-12 flex flex-col">
+                <header class="mb-4 sm:mb-8 border-b border-slate-200 pb-3 sm:pb-4">
+                    <span class="text-emerald-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Solution</span>
+                    <h2 class="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 mt-1 flex items-center"><i class="fa-solid fa-infinity text-emerald-500 mr-3 sm:mr-4"></i>문제 해결을 위한 '수학적 최적화' 개념 도입</h2>
+                </header>
+                <div class="flex-1 grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6">
+                    
+                    <!-- Left Column -->
+                    <div class="col-span-12 md:col-span-7 flex flex-col gap-4 sm:gap-6">
+                        <div class="bg-white p-4 sm:p-6 rounded-2xl border-l-4 border-emerald-500 shadow-sm border border-slate-100 flex-1">
+                            <h3 class="font-black text-slate-800 text-base sm:text-lg md:text-xl mb-2 sm:mb-3 flex items-center text-emerald-700"><i class="fa-solid fa-calculator mr-2"></i>수학적 최적화(Mathematical Optimization)의 정의</h3>
+                            <p class="text-slate-700 text-xs sm:text-sm md:text-lg leading-relaxed">
+                                제약 조건 내에서 특정 목적함수의 값을 최적화(최대화 또는 최소화)하는 해를 수학적 방법으로 찾아내는 기법임. <strong class="text-emerald-800 bg-emerald-50 px-1">복잡한 현실의 의사결정 문제를 수식으로 모델링하여 논리적인 최적 대안을 도출함.</strong>
+                            </p>
+                        </div>
+                        <div class="bg-white p-4 sm:p-6 rounded-2xl border-l-4 border-blue-500 shadow-sm border border-slate-100 flex-1">
+                            <h3 class="font-black text-slate-800 text-base sm:text-lg md:text-xl mb-2 sm:mb-3 flex items-center text-blue-700"><i class="fa-solid fa-compass-drafting mr-2"></i>비즈니스 분석에서의 위치 (처방적 분석)</h3>
+                            <p class="text-slate-700 text-xs sm:text-sm md:text-lg leading-relaxed">
+                                단순히 과거를 요약(기술적)하거나 미래를 예측(예측적)하는 것을 넘어, <strong class="text-blue-700">"회사가 취해야 할 가장 합리적인 대안"</strong>을 제시하는 처방적 분석(Prescriptive Analytics)의 핵심 방법론임.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Right Column -->
+                    <div class="col-span-12 md:col-span-5 flex flex-col gap-4 sm:gap-6">
+                        <div class="bg-slate-50 p-4 sm:p-6 rounded-2xl border border-slate-200">
+                            <h3 class="font-black text-slate-800 text-sm sm:text-base md:text-lg mb-1.5 sm:mb-2 flex items-center"><i class="fa-regular fa-newspaper text-slate-500 mr-2"></i>[참고] LG CNS, '수학적 최적화' 기술 사례</h3>
+                            <p class="text-slate-600 leading-relaxed text-xs sm:text-sm">
+                                국내 AX 전문기업 LG CNS는 수학적 최적화 기술을 통해 제조·물류·금융 분야의 난제를 해결해 옴. 한정된 자원으로 재무적·운영적 효율을 극대화하는 최적화 알고리즘을 통해 기업의 비즈니스 난제를 해결하고 있음.
+                            </p>
+                        </div>
+                        <div class="bg-slate-800 text-white p-4 sm:p-6 rounded-2xl shadow-xl flex-1 relative overflow-hidden flex flex-col justify-center">
+                            <div class="absolute -right-10 -top-10 text-9xl text-white/5"><i class="fa-solid fa-money-bill-wave"></i></div>
+                            <h3 class="text-lg sm:text-xl md:text-2xl font-black text-emerald-400 mb-2 sm:mb-4 z-10">재무적 연동 원리</h3>
+                            <p class="text-slate-300 text-xs sm:text-sm md:text-[15px] leading-relaxed z-10 mb-4 sm:mb-6">
+                                실제 현장 근로량이 회사가 설정한 방어벽($x_1, x_2$)을 돌파하는 순간 기본 예산 외 우발적 변동비(Cash-out)가 지출됨.
+                            </p>
+                            <div class="bg-slate-900/50 p-3 sm:p-4 rounded-xl border border-slate-700 z-10 text-center font-mono text-emerald-300 text-xs sm:text-sm">
+                                [ 통상시급 × 돌파 시간 × 1.5배 ]
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </section>
+
+            <!-- 슬라이드 6: 모델링 및 수식 -->
+            <section class="slide p-6 sm:p-8 md:p-10 flex flex-col">
+                <header class="mb-3 sm:mb-4 border-b border-slate-200 pb-1.5 sm:pb-2">
+                    <span class="text-blue-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Modeling</span>
+                    <h2 class="text-2xl sm:text-3xl font-black text-slate-900 mt-1">기댓값 기반 수리 최적화 모델 설계</h2>
+                </header>
+                
+                <div class="flex-1 grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 overflow-hidden">
+                    <!-- 변수 정의 패널 -->
+                    <div class="col-span-12 md:col-span-5 bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 overflow-y-auto custom-scrollbar flex flex-col gap-3 sm:gap-4">
+                        <div>
+                            <h3 class="font-bold text-blue-800 border-b border-slate-300 pb-1 mb-1.5 sm:mb-2 text-xs sm:text-sm"><i class="fa-solid fa-cube mr-1"></i>결정 & 제약 조건</h3>
+                            <ul class="text-[11px] sm:text-xs space-y-1 sm:space-y-1.5 text-slate-700">
+                                <li>$x_1$: 평일 야근 방어벽, $x_2$: 주말 출근 방어벽</li>
+                                <li class="bg-blue-100 px-2 py-0.5 rounded text-blue-800 font-bold">$x_1 + x_2 = 52.0$ (예산 총량 등식 제약)</li>
+                                <li class="bg-slate-200 px-2 py-0.5 rounded">$x_1 \ge 0, x_2 \ge 0$ (비부의 제약)</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-blue-800 border-b border-slate-300 pb-1 mb-1.5 sm:mb-2 text-xs sm:text-sm"><i class="fa-solid fa-chart-pie mr-1"></i>독립 변수</h3>
+                            <ul class="text-[11px] sm:text-xs space-y-1 sm:space-y-1.5 text-slate-700">
+                                <li>$p$: 휴일근무 확률 (월-인원 가중평균)</li>
+                                <li>$P_k$: 분위수별 휴일근무 강도</li>
+                                <li>$\alpha$: 예상 휴일대체율 (시나리오 계수)</li>
+                                <li>$A_{1\_A}$: 휴일 미근무자 평일 연장시간</li>
+                                <li>$A_{1\_B}$: 휴일 근무자 평일 연장시간</li>
+                            </ul>
+                        </div>
+                        <div>
+                            <h3 class="font-bold text-blue-800 border-b border-slate-300 pb-1 mb-1.5 sm:mb-2 text-xs sm:text-sm"><i class="fa-solid fa-won-sign mr-1"></i>재무 상수</h3>
+                            <ul class="text-[11px] sm:text-xs space-y-1 sm:space-y-1.5 text-slate-700">
+                                <li>$\text{Wage}_{tot}$: 현역 통상시급 총합</li>
+                                <li>$1.5$: 법리 가산율 (할증 계수)</li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <!-- 목적 함수 패널 -->
+                    <div class="col-span-12 md:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm flex flex-col justify-between">
+                        <div>
+                            <h3 class="text-lg sm:text-xl md:text-2xl font-black text-slate-800 mb-1 sm:mb-2">총 재무적 비용 기댓값 ($Z_{total}$) 최소화</h3>
+                            <p class="text-xs sm:text-sm text-slate-600 mb-3 sm:mb-4">비효율적 지출(Waste)과 우발적 초과수당(Penalty)의 합산 비용을 최소화하는 동적 최적해 $x_2^*$ 도출</p>
+                        </div>
+                        
+                        <div class="bg-slate-50 p-4 sm:p-6 rounded-xl border border-slate-200 text-center shadow-inner flex items-center justify-center my-auto overflow-x-auto min-h-[100px] sm:min-h-[120px]">
+                            <div class="text-slate-800 w-full text-xs sm:text-sm md:text-base">
+                                $$ Z_{total} = W_{tot} \cdot 1.5 \cdot \Big[ \underbrace{(1 - p)}_{\text{미근무}} \cdot \underbrace{\big[ x_2 + \max(0, A_{1\_A} - x_1) \big]}_{\text{매몰 비용(Waste)}} + \underbrace{p}_{\text{근무}} \cdot \underbrace{\big[ \max(0, P_k(1 - \alpha) - x_2) + \max(0, A_{1\_B} - x_1) \big]}_{\text{초과 비용(Penalty)}} \Big] $$
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 mt-3 sm:mt-4">
+                            <div class="bg-blue-50 p-3 rounded-lg text-[11px] sm:text-xs text-blue-900 border border-blue-100">
+                                <strong class="block mb-1"><i class="fa-solid fa-arrow-down mr-1"></i>전반부 (1-p) 리스크 손실:</strong> 
+                                주말 미출근자의 $x_2$ 분량이 일을 안해도 지급되는 100% 매몰 비용(Waste)으로 전환됨.
+                            </div>
+                            <div class="bg-orange-50 p-3 rounded-lg text-[11px] sm:text-xs text-orange-900 border border-orange-100">
+                                <strong class="block mb-1"><i class="fa-solid fa-arrow-up mr-1"></i>후반부 (p) 리스크 손실:</strong>
+                                실제 청구시간이 방어벽 $x_2$를 초과하여 뚫고 올라올 때만 추가 비용(Penalty) 발생.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 슬라이드 7: 동적 시뮬레이터 (반응형 대응) -->
+            <section class="slide p-4 sm:p-6 md:p-8 flex flex-col bg-slate-900 text-slate-100">
+                <header class="mb-4 border-b border-slate-700 pb-2 flex flex-col sm:flex-row justify-between sm:items-end shrink-0 gap-2">
+                    <div>
+                        <span class="text-blue-400 font-bold tracking-wider text-xs sm:text-sm uppercase"><i class="fa-solid fa-sliders mr-2"></i>Interactive Model</span>
+                        <h2 class="text-2xl sm:text-3xl font-black text-white mt-1">최적화 시뮬레이터 엔진 (Trade-off 분석)</h2>
+                    </div>
+                    <div class="text-[10px] sm:text-xs text-slate-400 bg-slate-800 px-3 py-1 rounded border border-slate-700 self-start sm:self-auto">
+                        <i class="fa-solid fa-circle-notch fa-spin text-blue-400 mr-2"></i>실시간 $x_2^*$ 차트 렌더링 중
+                    </div>
+                </header>
+                
+                <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-6 overflow-y-auto md:overflow-hidden custom-scrollbar">
+                    <!-- 컨트롤 패널 -->
+                    <div class="col-span-12 lg:col-span-4 bg-slate-800 rounded-xl p-4 sm:p-5 shadow-inner border border-slate-700 flex flex-col gap-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+                            <div>
+                                <div class="flex justify-between text-xs sm:text-sm mb-0.5"><span class="text-slate-300">휴일근무 확률 ($p$)</span><span class="text-blue-400 font-bold" id="val-p">25%</span></div>
+                                <input type="range" id="input-p" min="0" max="100" value="25">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs sm:text-sm mb-0.5"><span class="text-slate-300">휴일근무 강도 ($P_k$)</span><span class="text-blue-400 font-bold" id="val-pk">24h</span></div>
+                                <input type="range" id="input-pk" min="0" max="52" value="24">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs sm:text-sm mb-0.5"><span class="text-slate-300">휴일대체율 ($\alpha$)</span><span class="text-blue-400 font-bold" id="val-alpha">30%</span></div>
+                                <input type="range" id="input-alpha" min="0" max="100" value="30">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs sm:text-sm mb-0.5"><span class="text-slate-300">미근무자 야근 ($A_{1\_A}$)</span><span class="text-blue-400 font-bold" id="val-a1a">15h</span></div>
+                                <input type="range" id="input-a1a" min="0" max="52" value="15">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs sm:text-sm mb-0.5"><span class="text-slate-300">근무자 야근 ($A_{1\_B}$)</span><span class="text-blue-400 font-bold" id="val-a1b">10h</span></div>
+                                <input type="range" id="input-a1b" min="0" max="52" value="10">
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs sm:text-sm mb-0.5"><span class="text-slate-300">시급 합계 ($Wage_{tot}$)</span><span class="text-blue-400 font-bold" id="val-wage">5,000만원</span></div>
+                                <input type="range" id="input-wage" min="1000" max="20000" step="500" value="5000">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 결과 대시보드 및 차트 영역 -->
+                    <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
+                        <!-- Top Stats -->
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <div class="bg-gradient-to-br from-blue-900 to-indigo-900 rounded-xl border border-blue-500/50 p-3 flex flex-col justify-center items-center shadow-lg relative overflow-hidden">
+                                <span class="text-blue-300 text-[10px] font-bold tracking-wider mb-0.5 z-10 text-center">최적 휴일 ($x_2^*$)</span>
+                                <span class="text-2xl sm:text-3xl font-black text-white z-10" id="res-x2">0.0h</span>
+                                <div class="absolute -right-2 -bottom-2 text-3xl text-white/5"><i class="fa-solid fa-shield"></i></div>
+                            </div>
+                            <div class="bg-slate-800 rounded-xl border border-slate-600 p-3 flex flex-col justify-center items-center shadow-lg">
+                                <span class="text-slate-400 text-[10px] font-bold tracking-wider mb-0.5 text-center">총 예상 비용 ($Z_{min}$)</span>
+                                <span class="text-lg sm:text-xl font-bold text-emerald-400" id="res-cost">₩0</span>
+                            </div>
+                            <div class="bg-slate-800 rounded-xl border border-slate-600 p-3 flex flex-col justify-center items-center shadow-lg">
+                                <span class="text-slate-400 text-[10px] font-bold tracking-wider mb-0.5 text-center">매몰 비용 (Waste)</span>
+                                <span class="text-lg sm:text-xl font-bold text-blue-400" id="res-waste">₩0</span>
+                            </div>
+                            <div class="bg-slate-800 rounded-xl border border-slate-600 p-3 flex flex-col justify-center items-center shadow-lg">
+                                <span class="text-slate-400 text-[10px] font-bold tracking-wider mb-0.5 text-center">추가 수당 (Penalty)</span>
+                                <span class="text-lg sm:text-xl font-bold text-orange-400" id="res-penalty">₩0</span>
+                            </div>
+                        </div>
+
+                        <!-- Chart.js 컨테이너 -->
+                        <div class="bg-slate-800 border border-slate-700 rounded-xl p-3 flex-1 flex flex-col relative w-full min-h-[220px] lg:min-h-0">
+                            <div class="absolute top-3 right-4 flex space-x-2 z-10">
+                                <span class="text-[8px] sm:text-[10px] text-slate-400"><i class="fa-solid fa-circle text-emerald-500 mr-1"></i>Total Cost</span>
+                                <span class="text-[8px] sm:text-[10px] text-slate-400"><i class="fa-solid fa-minus text-blue-500 mr-1"></i>Waste</span>
+                                <span class="text-[8px] sm:text-[10px] text-slate-400"><i class="fa-solid fa-minus text-orange-500 mr-1"></i>Penalty</span>
+                            </div>
+                            <div class="relative w-full h-full flex-1">
+                                <canvas id="simChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 슬라이드 8: 최종 아웃컴 -->
+            <section class="slide p-6 sm:p-10 md:p-12 flex flex-col">
+                <header class="mb-4 sm:mb-8 border-b border-slate-200 pb-3 sm:pb-4">
+                    <span class="text-blue-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Outcome</span>
+                    <h2 class="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 mt-1 flex items-center"><i class="fa-solid fa-flag text-blue-500 mr-3 sm:mr-4"></i>경영진 의사결정을 위한 최종 아웃컴</h2>
+                </header>
+                <div class="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6">
+                    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm hover:-translate-y-1 transition-transform">
+                        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-blue-100 text-blue-600 rounded-xl flex items-center justify-center text-xl sm:text-2xl mb-3"><i class="fa-solid fa-scale-balanced"></i></div>
+                        <h3 class="text-base sm:text-lg md:text-xl font-black text-slate-800 mb-1 sm:mb-2">컴플라이언스 강화</h3>
+                        <p class="text-slate-600 text-xs sm:text-sm leading-relaxed">고정OT 항목을 평일과 휴일로 명확히 분할 명시하여 법적 리스크를 선제적으로 해소하고 노무 컴플라이언스 안정 달성.</p>
+                    </div>
+                    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm hover:-translate-y-1 transition-transform">
+                        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-red-100 text-red-600 rounded-xl flex items-center justify-center text-xl sm:text-2xl mb-3"><i class="fa-solid fa-shield-halved"></i></div>
+                        <h3 class="text-base sm:text-lg md:text-xl font-black text-slate-800 mb-1 sm:mb-2">추가 비용 예방 (Stress Test)</h3>
+                        <p class="text-slate-600 text-xs sm:text-sm leading-relaxed">격무 부서의 초과수당 가능성을 수리적으로 예측. $P_{90}$ 시나리오 및 대체휴가 거부 사태를 매트릭스에 대입해 최악의 재무적 충격 실시간 통제.</p>
+                    </div>
+                    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm hover:-translate-y-1 transition-transform">
+                        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center text-xl sm:text-2xl mb-3"><i class="fa-solid fa-coins"></i></div>
+                        <h3 class="text-base sm:text-lg md:text-xl font-black text-slate-800 mb-1 sm:mb-2">정량적 재무 실익 제고</h3>
+                        <p class="text-slate-600 text-xs sm:text-sm leading-relaxed">관행적 벤치마킹 대비, 모델을 통해 수당 낭비액(Waste)과 추가 지출액(Penalty)의 상충관계를 조율하여 불필요한 비용 최소화.</p>
+                    </div>
+                    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm hover:-translate-y-1 transition-transform">
+                        <div class="w-10 h-10 sm:w-12 sm:h-12 bg-orange-100 text-orange-600 rounded-xl flex items-center justify-center text-xl sm:text-2xl mb-3"><i class="fa-solid fa-layer-group"></i></div>
+                        <h3 class="text-base sm:text-lg md:text-xl font-black text-slate-800 mb-1 sm:mb-2">3대 위험 관리 안전마진</h3>
+                        <p class="text-slate-600 text-xs sm:text-sm leading-relaxed">평균의 함정을 탈피해 분위수 프레임워크($P_{50}, P_{75}, P_{90}$)를 적용, 잠재적 리스크 상황을 가정한 안전마진 설계.</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 슬라이드 9: 결론 -->
+            <section class="slide p-6 sm:p-10 md:p-12 flex flex-col">
+                <header class="mb-4 sm:mb-8 border-b border-slate-200 pb-3 sm:pb-4">
+                    <span class="text-blue-600 font-bold tracking-wider text-xs sm:text-sm uppercase">Conclusion</span>
+                    <h2 class="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 mt-1 flex items-center"><i class="fa-solid fa-check-double text-blue-500 mr-3 sm:mr-4"></i>결론 및 향후 계획</h2>
+                </header>
+                <div class="flex-1 flex flex-col justify-between space-y-4">
+                    <div class="space-y-4 sm:space-y-6">
+                        <div class="bg-slate-50 p-4 sm:p-6 rounded-2xl border-l-4 border-blue-600">
+                            <h3 class="font-black text-slate-800 text-base sm:text-lg md:text-xl mb-1 sm:mb-2">프로젝트 의의</h3>
+                            <p class="text-slate-700 text-xs sm:text-sm md:text-lg leading-relaxed">데이터 활용 한계 속에서도 100% 정확한 마스터 데이터인 'Fact(원장)'를 발굴하여 논리적 돌파구 마련. 단순 통계를 넘어 <strong>'리스크 방어와 비용 효율'이라는 실질적 재무 아웃컴</strong> 도출.</p>
+                        </div>
+                        <div class="bg-slate-50 p-4 sm:p-6 rounded-2xl border-l-4 border-indigo-600">
+                            <h3 class="font-black text-slate-800 text-base sm:text-lg md:text-xl mb-1 sm:mb-2">배운 점</h3>
+                            <p class="text-slate-700 text-xs sm:text-sm md:text-lg leading-relaxed">관행적 제도 설계에서 벗어나, 데이터를 구조화하고 '수학적 최적화'라는 처방적 분석 도구로 <strong>인사 의사결정의 명확한 재무적 정당성(Financial Justification)</strong> 수립.</p>
+                        </div>
+                    </div>
+                    
+                    <div class="bg-gradient-to-r from-blue-600 to-indigo-700 p-5 sm:p-8 rounded-2xl sm:rounded-3xl shadow-lg text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div>
+                            <h3 class="font-black text-lg sm:text-xl md:text-2xl mb-1 flex items-center"><i class="fa-solid fa-rocket mr-3"></i>Next Action</h3>
+                            <p class="text-blue-100 text-xs sm:text-sm md:text-lg leading-relaxed">파일럿 검증을 마친 시뮬레이터에 전사 마스터 데이터를 적용하여<br class="hidden sm:inline">최종 분할 비율($x_1^*, x_2^*$) 확정 및 취업규칙 개정 추진.</p>
+                        </div>
+                        <div class="text-4xl sm:text-6xl opacity-20 self-end sm:self-auto"><i class="fa-solid fa-file-contract"></i></div>
+                    </div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <footer class="bg-white border-t border-slate-200 p-4 flex justify-center items-center shrink-0 z-40 relative">
+        <div class="flex space-x-4">
+            <button id="btn-prev" class="w-10 h-10 sm:w-12 sm:h-12 rounded-full border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100 transition-colors"><i class="fa-solid fa-chevron-left text-sm sm:text-base"></i></button>
+            <button id="btn-next" class="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700 shadow-md transition-colors"><i class="fa-solid fa-chevron-right text-sm sm:text-base"></i></button>
+        </div>
+    </footer>
+
+    <script>
+        // 슬라이드 네비게이션 로직
+        let currentSlide = 0;
+        const slides = document.querySelectorAll('.slide');
+        const totalSlides = slides.length;
+        document.getElementById('total-slides-count').innerText = totalSlides;
+
+        function updateSlide() {
+            slides.forEach((slide, idx) => {
+                slide.classList.remove('active', 'prev', 'next');
+                if (idx === currentSlide) slide.classList.add('active');
+                else if (idx < currentSlide) slide.classList.add('prev');
+                else slide.classList.add('next');
+                
+                // 슬라이드가 전환될 때 모바일 환경에서 이전 슬라이드에서 스크롤된 높이를 상단으로 재리셋
+                slide.scrollTop = 0;
+            });
+            document.getElementById('current-slide-index').innerText = currentSlide + 1;
+            document.getElementById('progress-bar').style.width = `${((currentSlide + 1) / totalSlides) * 100}%`;
+            
+            // MathJax 재렌더링
+            if (window.MathJax && window.MathJax.typesetPromise) {
+                window.MathJax.typesetPromise();
+            }
+        }
+
+        document.getElementById('btn-prev').addEventListener('click', () => {
+            if (currentSlide > 0) { currentSlide--; updateSlide(); }
+        });
+        document.getElementById('btn-next').addEventListener('click', () => {
+            if (currentSlide < totalSlides - 1) { currentSlide++; updateSlide(); }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === ' ') {
+                if (currentSlide < totalSlides - 1) { currentSlide++; updateSlide(); }
+            } else if (e.key === 'ArrowLeft') {
+                if (currentSlide > 0) { currentSlide--; updateSlide(); }
+            }
+        });
+
+        document.getElementById('btn-fullscreen').addEventListener('click', () => {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+            else document.exitFullscreen();
+        });
+
+        // 모바일/태블릿용 스와이프 터치 이벤트 연동
+        let touchstartX = 0;
+        let touchendX = 0;
+        let touchstartY = 0;
+        let touchendY = 0;
+        const slideContainer = document.querySelector('.slide-container');
+
+        slideContainer.addEventListener('touchstart', e => {
+            touchstartX = e.changedTouches[0].screenX;
+            touchstartY = e.changedTouches[0].screenY;
+        }, { passive: true });
+
+        slideContainer.addEventListener('touchend', e => {
+            touchendX = e.changedTouches[0].screenX;
+            touchendY = e.changedTouches[0].screenY;
+            handleGesture();
+        }, { passive: true });
+
+        function handleGesture() {
+            const diffX = touchendX - touchstartX;
+            const diffY = touchendY - touchstartY;
+
+            // 상하 스크롤 제스처를 방해하지 않고 좌우 제스처 크기가 수평 기준치(50px) 이상일 때 작동
+            if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 50) {
+                if (diffX < 0) {
+                    // 왼쪽으로 스와이프 -> 다음 슬라이드
+                    if (currentSlide < totalSlides - 1) { currentSlide++; updateSlide(); }
+                } else {
+                    // 오른쪽으로 스와이프 -> 이전 슬라이드
+                    if (currentSlide > 0) { currentSlide--; updateSlide(); }
+                }
+            }
+        }
+
+        // ==========================================
+        // V2 최적화 시뮬레이터 엔진 (Chart.js 적용)
+        // ==========================================
+        const els = {
+            p: document.getElementById('input-p'),
+            pk: document.getElementById('input-pk'),
+            alpha: document.getElementById('input-alpha'),
+            a1a: document.getElementById('input-a1a'),
+            a1b: document.getElementById('input-a1b'),
+            wage: document.getElementById('input-wage'),
+            valP: document.getElementById('val-p'),
+            valPk: document.getElementById('val-pk'),
+            valAlpha: document.getElementById('val-alpha'),
+            valA1a: document.getElementById('val-a1a'),
+            valA1b: document.getElementById('val-a1b'),
+            valWage: document.getElementById('val-wage'),
+            resX2: document.getElementById('res-x2'),
+            resCost: document.getElementById('res-cost'),
+            resWaste: document.getElementById('res-waste'),
+            resPenalty: document.getElementById('res-penalty')
+        };
+
+        let simChart = null; // Chart.js 인스턴스
+
+        function formatCurrency(val) {
+            if (val >= 10000) return `₩${(val/10000).toFixed(1)}억`;
+            return `₩${Math.round(val).toLocaleString()}만`;
+        }
+
+        function initOrUpdateChart(labels, dataTotal, dataWaste, dataPenalty, bestIdx) {
+            if (simChart) {
+                // 기존 차트 데이터 업데이트
+                simChart.data.labels = labels;
+                simChart.data.datasets[0].data = dataTotal;
+                simChart.data.datasets[1].data = dataWaste;
+                simChart.data.datasets[2].data = dataPenalty;
+                // 최적점 포인트 강조
+                simChart.data.datasets[0].pointRadius = (ctx) => ctx.dataIndex === bestIdx ? 6 : 0;
+                simChart.update();
+            } else {
+                // 차트 최초 생성
+                const ctx = document.getElementById('simChart').getContext('2d');
+                Chart.defaults.color = '#94a3b8';
+                simChart = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: labels,
+                        datasets: [
+                            {
+                                label: 'Total Cost (Z)',
+                                data: dataTotal,
+                                borderColor: '#10b981', // Emerald
+                                backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                                borderWidth: 3,
+                                fill: true,
+                                pointRadius: (ctx) => ctx.dataIndex === bestIdx ? 6 : 0,
+                                pointBackgroundColor: '#10b981',
+                                pointBorderColor: '#ffffff',
+                                pointBorderWidth: 2,
+                                tension: 0.1
+                            },
+                            {
+                                label: 'Waste (매몰비용)',
+                                data: dataWaste,
+                                borderColor: '#3b82f6', // Blue
+                                borderWidth: 2,
+                                borderDash: [5, 5],
+                                pointRadius: 0,
+                                fill: false,
+                                tension: 0.1
+                            },
+                            {
+                                label: 'Penalty (추가수당)',
+                                data: dataPenalty,
+                                borderColor: '#f59e0b', // Orange
+                                borderWidth: 2,
+                                borderDash: [5, 5],
+                                pointRadius: 0,
+                                fill: false,
+                                tension: 0.1
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                backgroundColor: 'rgba(15, 23, 42, 0.9)',
+                                titleFont: { size: 12, family: 'Pretendard' },
+                                bodyFont: { size: 11, family: 'Pretendard' },
+                                padding: 8,
+                                callbacks: {
+                                    label: (ctx) => `${ctx.dataset.label}: ₩${Math.round(ctx.raw).toLocaleString()}만`
+                                }
+                            }
+                        },
+                        scales: {
+                            x: { 
+                                title: { display: true, text: '휴일 분할 시간 (x2)', color: '#64748b', font: { size: 10 } }, 
+                                grid: { color: 'rgba(255,255,255,0.05)' },
+                                ticks: { maxTicksLimit: 8, font: { size: 9 } }
+                            },
+                            y: { 
+                                title: { display: true, text: '비용 (만원)', color: '#64748b', font: { size: 10 } }, 
+                                grid: { color: 'rgba(255,255,255,0.05)' },
+                                beginAtZero: true,
+                                ticks: { font: { size: 9 } }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        function runSimulation() {
+            // 입력값 파싱
+            const p = parseFloat(els.p.value) / 100;
+            const Pk = parseFloat(els.pk.value);
+            const alpha = parseFloat(els.alpha.value) / 100;
+            const A1A = parseFloat(els.a1a.value);
+            const A1B = parseFloat(els.a1b.value);
+            const WageTot = parseFloat(els.wage.value); // 단위: 만원
+
+            // UI 텍스트 업데이트
+            els.valP.innerText = `${els.p.value}%`;
+            els.valPk.innerText = `${Pk}h`;
+            els.valAlpha.innerText = `${els.alpha.value}%`;
+            els.valA1a.innerText = `${A1A}h`;
+            els.valA1b.innerText = `${A1B}h`;
+            els.valWage.innerText = `${WageTot.toLocaleString()}만원`;
+
+            let minCost = Infinity;
+            let bestX2 = 0;
+            let bestIdx = 0;
+            let bestWaste = 0;
+            let bestPenalty = 0;
+
+            const labels = [];
+            const dataTotal = [];
+            const dataWaste = [];
+            const dataPenalty = [];
+
+            let currentIdx = 0;
+            // 연산: x2를 0부터 52까지 1시간 단위로 시뮬레이션
+            for (let x2 = 0; x2 <= 52; x2 += 1) {
+                let x1 = 52 - x2;
+                
+                // 수학적 목적 함수 연산
+                let wasteH = (1 - p) * (x2 + Math.max(0, A1A - x1));
+                let penaltyH = p * (Math.max(0, Pk * (1 - alpha) - x2) + Math.max(0, A1B - x1));
+                
+                let wasteCost = WageTot * 1.5 * wasteH;
+                let penaltyCost = WageTot * 1.5 * penaltyH;
+                let totalCost = wasteCost + penaltyCost;
+                
+                labels.push(`${x2}h`);
+                dataTotal.push(totalCost);
+                dataWaste.push(wasteCost);
+                dataPenalty.push(penaltyCost);
+                
+                // 최적점 추적
+                if (totalCost < minCost) {
+                    minCost = totalCost;
+                    bestX2 = x2;
+                    bestIdx = currentIdx;
+                    bestWaste = wasteCost;
+                    bestPenalty = penaltyCost;
+                }
+                currentIdx++;
+            }
+
+            // 결과 UI(Top Stats) 업데이트
+            els.resX2.innerText = `${bestX2.toFixed(1)}h`;
+            els.resCost.innerText = formatCurrency(minCost);
+            els.resWaste.innerText = formatCurrency(bestWaste);
+            els.resPenalty.innerText = formatCurrency(bestPenalty);
+
+            // 차트 렌더링 호출
+            initOrUpdateChart(labels, dataTotal, dataWaste, dataPenalty, bestIdx);
+        }
+
+        // 이벤트 리스너 등록
+        [els.p, els.pk, els.alpha, els.a1a, els.a1b, els.wage].forEach(input => {
+            input.addEventListener('input', runSimulation);
+        });
+
+        // 초기화
+        updateSlide();
+        runSimulation();
+
+    </script>
+</body>
+</html>
